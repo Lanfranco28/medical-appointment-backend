@@ -1,0 +1,215 @@
+service: medical-appointment-backend
+
+frameworkVersion: '3'
+
+provider:
+  name: aws
+  runtime: nodejs18.x
+  region: us-east-1
+  stage: ${opt:stage, 'dev'}
+  environment:
+    APPOINTMENTS_TABLE: ${self:service}-appointments-${self:provider.stage}
+    SNS_TOPIC_ARN: !Ref AppointmentTopic
+    SQS_PE_URL: !Ref AppointmentPeQueue
+    SQS_CL_URL: !Ref AppointmentClQueue
+    SQS_COMPLETION_URL: !Ref CompletionQueue
+    EVENTBRIDGE_BUS_NAME: ${self:service}-eventbus-${self:provider.stage}
+    MYSQL_PE_HOST: ${env:MYSQL_PE_HOST}
+    MYSQL_PE_USER: ${env:MYSQL_PE_USER}
+    MYSQL_PE_PASSWORD: ${env:MYSQL_PE_PASSWORD}
+    MYSQL_PE_DATABASE: ${env:MYSQL_PE_DATABASE}
+    MYSQL_CL_HOST: ${env:MYSQL_CL_HOST}
+    MYSQL_CL_USER: ${env:MYSQL_CL_USER}
+    MYSQL_CL_PASSWORD: ${env:MYSQL_CL_PASSWORD}
+    MYSQL_CL_DATABASE: ${env:MYSQL_CL_DATABASE}
+  iamRoleStatements:
+    - Effect: Allow
+      Action:
+        - dynamodb:PutItem
+        - dynamodb:GetItem
+        - dynamodb:UpdateItem
+        - dynamodb:Query
+        - dynamodb:Scan
+      Resource: !GetAtt AppointmentsTable.Arn
+    - Effect: Allow
+      Action:
+        - sns:Publish
+      Resource: !Ref AppointmentTopic
+    - Effect: Allow
+      Action:
+        - sqs:SendMessage
+        - sqs:ReceiveMessage
+        - sqs:DeleteMessage
+        - sqs:GetQueueAttributes
+      Resource:
+        - !GetAtt AppointmentPeQueue.Arn
+        - !GetAtt AppointmentClQueue.Arn
+        - !GetAtt CompletionQueue.Arn
+    - Effect: Allow
+      Action:
+        - events:PutEvents
+      Resource: !GetAtt EventBridge.Arn
+
+functions:
+  appointment:
+    handler: src/functions/appointment.handler
+    events:
+      - http:
+          path: /appointment
+          method: post
+          cors: true
+      - http:
+          path: /appointment/{insuredId}
+          method: get
+          cors: true
+      - sqs:
+          arn: !GetAtt CompletionQueue.Arn
+          batchSize: 10
+
+  appointmentPe:
+    handler: src/functions/appointmentPe.handler
+    events:
+      - sqs:
+          arn: !GetAtt AppointmentPeQueue.Arn
+          batchSize: 10
+
+  appointmentCl:
+    handler: src/functions/appointmentCl.handler
+    events:
+      - sqs:
+          arn: !GetAtt AppointmentClQueue.Arn
+          batchSize: 10
+
+resources:
+  Resources:
+    AppointmentsTable:
+      Type: AWS::DynamoDB::Table
+      Properties:
+        TableName: ${self:provider.environment.APPOINTMENTS_TABLE}
+        AttributeDefinitions:
+          - AttributeName: id
+            AttributeType: S
+          - AttributeName: insuredId
+            AttributeType: S
+        KeySchema:
+          - AttributeName: id
+            KeyType: HASH
+        GlobalSecondaryIndexes:
+          - IndexName: InsuredIdIndex
+            KeySchema:
+              - AttributeName: insuredId
+                KeyType: HASH
+            Projection:
+              ProjectionType: ALL
+            BillingMode: PAY_PER_REQUEST
+        BillingMode: PAY_PER_REQUEST
+
+    AppointmentTopic:
+      Type: AWS::SNS::Topic
+      Properties:
+        TopicName: ${self:service}-appointment-topic-${self:provider.stage}
+
+    AppointmentPeQueue:
+      Type: AWS::SQS::Queue
+      Properties:
+        QueueName: ${self:service}-pe-queue-${self:provider.stage}
+        VisibilityTimeoutSeconds: 300
+
+    AppointmentClQueue:
+      Type: AWS::SQS::Queue
+      Properties:
+        QueueName: ${self:service}-cl-queue-${self:provider.stage}
+        VisibilityTimeoutSeconds: 300
+
+    CompletionQueue:
+      Type: AWS::SQS::Queue
+      Properties:
+        QueueName: ${self:service}-completion-queue-${self:provider.stage}
+        VisibilityTimeoutSeconds: 300
+
+    PeSubscription:
+      Type: AWS::SNS::Subscription
+      Properties:
+        Protocol: sqs
+        TopicArn: !Ref AppointmentTopic
+        Endpoint: !GetAtt AppointmentPeQueue.Arn
+        FilterPolicy:
+          countryISO:
+            - "PE"
+
+    ClSubscription:
+      Type: AWS::SNS::Subscription
+      Properties:
+        Protocol: sqs
+        TopicArn: !Ref AppointmentTopic
+        Endpoint: !GetAtt AppointmentClQueue.Arn
+        FilterPolicy:
+          countryISO:
+            - "CL"
+
+    PeQueuePolicy:
+      Type: AWS::SQS::QueuePolicy
+      Properties:
+        Queues:
+          - !Ref AppointmentPeQueue
+        PolicyDocument:
+          Statement:
+            - Effect: Allow
+              Principal:
+                Service: sns.amazonaws.com
+              Action: sqs:SendMessage
+              Resource: !GetAtt AppointmentPeQueue.Arn
+              Condition:
+                ArnEquals:
+                  aws:SourceArn: !Ref AppointmentTopic
+
+    ClQueuePolicy:
+      Type: AWS::SQS::QueuePolicy
+      Properties:
+        Queues:
+          - !Ref AppointmentClQueue
+        PolicyDocument:
+          Statement:
+            - Effect: Allow
+              Principal:
+                Service: sns.amazonaws.com
+              Action: sqs:SendMessage
+              Resource: !GetAtt AppointmentClQueue.Arn
+              Condition:
+                ArnEquals:
+                  aws:SourceArn: !Ref AppointmentTopic
+
+    EventBridge:
+      Type: AWS::Events::EventBus
+      Properties:
+        Name: ${self:provider.environment.EVENTBRIDGE_BUS_NAME}
+
+    EventBridgeRule:
+      Type: AWS::Events::Rule
+      Properties:
+        EventBusName: !Ref EventBridge
+        EventPattern:
+          source:
+            - "appointment.service"
+          detail-type:
+            - "Appointment Processed"
+        Targets:
+          - Arn: !GetAtt CompletionQueue.Arn
+            Id: "CompletionTarget"
+
+    EventBridgeToSqsPolicy:
+      Type: AWS::SQS::QueuePolicy
+      Properties:
+        Queues:
+          - !Ref CompletionQueue
+        PolicyDocument:
+          Statement:
+            - Effect: Allow
+              Principal:
+                Service: events.amazonaws.com
+              Action: sqs:SendMessage
+              Resource: !GetAtt CompletionQueue.Arn
+
+plugins:
+  - serverless-plugin-typescript
+  - serverless-offline

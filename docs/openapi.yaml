@@ -1,0 +1,274 @@
+openapi: 3.0.3
+info:
+  title: Medical Appointment Backend API
+  description: |
+    API para el sistema de agendamiento de citas médicas que funciona tanto para Perú como Chile.
+    
+    ## Flujo de procesamiento
+    1. La aplicación web envía una petición POST para crear una cita
+    2. La cita se guarda en DynamoDB con estado "pending"
+    3. Se envía un mensaje a SNS que lo distribuye a la cola SQS correspondiente según el país
+    4. Los lambdas específicos por país procesan la cita y la guardan en MySQL
+    5. Se publica un evento a EventBridge que actualiza el estado a "completed"
+    
+    ## Países soportados
+    - PE: Perú
+    - CL: Chile
+  version: 1.0.0
+  contact:
+    name: Medical Appointment Team
+    email: support@medical-appointment.com
+  license:
+    name: MIT
+    
+servers:
+  - url: https://api.medical-appointment.com/dev
+    description: Development server
+  - url: https://api.medical-appointment.com/prod
+    description: Production server
+
+paths:
+  /appointment:
+    post:
+      summary: Crear nueva cita médica
+      description: |
+        Registra una nueva cita médica en el sistema. La cita se procesa de forma asíncrona 
+        según el país especificado (PE o CL).
+      tags:
+        - Appointments
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateAppointmentRequest'
+            examples:
+              peru_example:
+                summary: Ejemplo para Perú
+                value:
+                  insuredId: "12345"
+                  scheduleId: 100
+                  countryISO: "PE"
+              chile_example:
+                summary: Ejemplo para Chile
+                value:
+                  insuredId: "67890"
+                  scheduleId: 200
+                  countryISO: "CL"
+      responses:
+        '201':
+          description: Cita creada exitosamente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateAppointmentResponse'
+              examples:
+                success_response:
+                  summary: Respuesta exitosa
+                  value:
+                    id: "f47ac10b-58cc-4372-a567-0e02b2c3d479"
+                    message: "El agendamiento está en proceso"
+                    status: "pending"
+        '400':
+          description: Error de validación
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                invalid_insured_id:
+                  summary: InsuredId inválido
+                  value:
+                    error: "InsuredId debe tener exactamente 5 dígitos"
+                invalid_country:
+                  summary: País inválido
+                  value:
+                    error: "CountryISO debe ser PE o CL"
+        '500':
+          description: Error interno del servidor
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /appointment/{insuredId}:
+    get:
+      summary: Obtener citas por código de asegurado
+      description: |
+        Retorna todas las citas médicas asociadas a un código de asegurado específico,
+        incluyendo su estado actual (pending, completed, failed).
+      tags:
+        - Appointments
+      parameters:
+        - name: insuredId
+          in: path
+          required: true
+          description: Código del asegurado (5 dígitos)
+          schema:
+            type: string
+            pattern: '^\d{5}$'
+          example: "12345"
+      responses:
+        '200':
+          description: Lista de citas encontradas
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GetAppointmentsResponse'
+              examples:
+                with_appointments:
+                  summary: Con citas encontradas
+                  value:
+                    appointments:
+                      - id: "f47ac10b-58cc-4372-a567-0e02b2c3d479"
+                        insuredId: "12345"
+                        scheduleId: 100
+                        countryISO: "PE"
+                        status: "completed"
+                        createdAt: "2024-09-09T10:30:00Z"
+                        updatedAt: "2024-09-09T10:35:00Z"
+                        completedAt: "2024-09-09T10:35:00Z"
+                      - id: "f47ac10b-58cc-4372-a567-0e02b2c3d480"
+                        insuredId: "12345"
+                        scheduleId: 200
+                        countryISO: "PE"
+                        status: "pending"
+                        createdAt: "2024-09-09T11:00:00Z"
+                        updatedAt: "2024-09-09T11:00:00Z"
+                    total: 2
+                empty_result:
+                  summary: Sin citas encontradas
+                  value:
+                    appointments: []
+                    total: 0
+        '400':
+          description: Parámetro inválido
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                invalid_parameter:
+                  summary: InsuredId inválido
+                  value:
+                    error: "InsuredId debe tener exactamente 5 dígitos"
+        '500':
+          description: Error interno del servidor
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+components:
+  schemas:
+    CreateAppointmentRequest:
+      type: object
+      required:
+        - insuredId
+        - scheduleId
+        - countryISO
+      properties:
+        insuredId:
+          type: string
+          pattern: '^\d{5}$'
+          description: Código del asegurado de 5 dígitos (puede tener ceros por delante)
+          example: "12345"
+        scheduleId:
+          type: integer
+          minimum: 1
+          description: Identificador del espacio para agendar una cita
+          example: 100
+        countryISO:
+          type: string
+          enum: [PE, CL]
+          description: Identificador de país
+          example: "PE"
+    
+    CreateAppointmentResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: ID único de la cita generado
+          example: "f47ac10b-58cc-4372-a567-0e02b2c3d479"
+        message:
+          type: string
+          description: Mensaje de confirmación
+          example: "El agendamiento está en proceso"
+        status:
+          $ref: '#/components/schemas/AppointmentStatus'
+    
+    GetAppointmentsResponse:
+      type: object
+      properties:
+        appointments:
+          type: array
+          items:
+            $ref: '#/components/schemas/Appointment'
+        total:
+          type: integer
+          description: Número total de citas
+          example: 2
+    
+    Appointment:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: ID único de la cita
+          example: "f47ac10b-58cc-4372-a567-0e02b2c3d479"
+        insuredId:
+          type: string
+          pattern: '^\d{5}$'
+          description: Código del asegurado
+          example: "12345"
+        scheduleId:
+          type: integer
+          description: ID del horario
+          example: 100
+        countryISO:
+          type: string
+          enum: [PE, CL]
+          description: País
+          example: "PE"
+        status:
+          $ref: '#/components/schemas/AppointmentStatus'
+        createdAt:
+          type: string
+          format: date-time
+          description: Fecha de creación
+          example: "2024-09-09T10:30:00Z"
+        updatedAt:
+          type: string
+          format: date-time
+          description: Fecha de última actualización
+          example: "2024-09-09T10:35:00Z"
+        completedAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: Fecha de completado (solo si status es completed)
+          example: "2024-09-09T10:35:00Z"
+    
+    AppointmentStatus:
+      type: string
+      enum:
+        - pending
+        - completed
+        - failed
+      description: Estado de la cita
+      example: "pending"
+    
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+          description: Mensaje de error
+          example: "InsuredId debe tener exactamente 5 dígitos"
+
+tags:
+  - name: Appointments
+    description: Operaciones relacionadas con citas médicas
