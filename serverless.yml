@@ -14,14 +14,6 @@ provider:
     SQS_CL_URL: !Ref AppointmentClQueue
     SQS_COMPLETION_URL: !Ref CompletionQueue
     EVENTBRIDGE_BUS_NAME: ${self:service}-eventbus-${self:provider.stage}
-    MYSQL_PE_HOST: ${env:MYSQL_PE_HOST}
-    MYSQL_PE_USER: ${env:MYSQL_PE_USER}
-    MYSQL_PE_PASSWORD: ${env:MYSQL_PE_PASSWORD}
-    MYSQL_PE_DATABASE: ${env:MYSQL_PE_DATABASE}
-    MYSQL_CL_HOST: ${env:MYSQL_CL_HOST}
-    MYSQL_CL_USER: ${env:MYSQL_CL_USER}
-    MYSQL_CL_PASSWORD: ${env:MYSQL_CL_PASSWORD}
-    MYSQL_CL_DATABASE: ${env:MYSQL_CL_DATABASE}
   iamRoleStatements:
     - Effect: Allow
       Action:
@@ -52,7 +44,7 @@ provider:
 
 functions:
   appointment:
-    handler: src/functions/appointment.handler
+    handler: src/functions/appointment-simple.handler
     events:
       - http:
           path: /appointment
@@ -213,3 +205,13 @@ resources:
 plugins:
   - serverless-plugin-typescript
   - serverless-offline
+
+useDotenv: true
+
+custom:
+  serverless-offline:
+    noAuth: true
+    host: localhost
+    port: 3000
+    stage: dev
+    region: us-east-1

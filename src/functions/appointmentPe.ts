@@ -1,68 +1,46 @@
 import { SQSEvent } from 'aws-lambda';
-import { MySQLScheduleRepository } from '../infrastructure/repositories/mysql-schedule.repository';
-import { EventBridgePublisher } from '../infrastructure/services/aws-services';
-import { CountryISO } from '../domain/entities/appointment.entity';
+import { EventBridgeClient, PutEventsCommand } from '@aws-sdk/client-eventbridge';
 
-const scheduleRepository = new MySQLScheduleRepository();
-const eventPublisher = new EventBridgePublisher();
+const eventBridge = new EventBridgeClient({ region: process.env.AWS_REGION || 'us-east-1' });
 
 export const handler = async (event: SQSEvent): Promise<void> => {
-  console.log('AppointmentPe handler - Event received:', JSON.stringify(event, null, 2));
+  console.log('AppointmentPe handler - Processing Peru appointments:', JSON.stringify(event, null, 2));
 
   for (const record of event.Records) {
     try {
       const message = JSON.parse(record.body);
       const appointmentData = JSON.parse(message.Message);
       
-      console.log('Processing appointment for PE:', appointmentData);
+      console.log('🏥 Processing appointment for Peru:', appointmentData);
 
-      // Simular lógica de negocio específica para Perú
-      const processedAppointment = {
-        appointmentId: appointmentData.appointmentId,
-        insuredId: appointmentData.insuredId,
-        scheduleId: appointmentData.scheduleId,
-        centerId: 1, // Valor simulado
-        specialtyId: 1, // Valor simulado
-        medicId: 1, // Valor simulado
-        appointmentDate: new Date(),
-        processedAt: new Date().toISOString(),
-        country: 'PE'
-      };
-
-      // Guardar en MySQL PE
-      await scheduleRepository.saveAppointment(processedAppointment, CountryISO.PE);
+      // Simular procesamiento específico para Perú
+      // Aquí podrías agregar lógica específica como validaciones, cálculos, etc.
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      
+      console.log(`Peru appointment processed successfully: ${appointmentData.id}`);
       
       // Publicar evento de completado a EventBridge
-      await eventPublisher.publishAppointmentProcessed({
-        appointmentId: appointmentData.appointmentId,
-        insuredId: appointmentData.insuredId,
-        scheduleId: appointmentData.scheduleId,
-        countryISO: CountryISO.PE,
-        success: true,
-        timestamp: new Date().toISOString()
-      });
+      const eventParams = {
+        Entries: [{
+          Source: 'appointment.service',
+          DetailType: 'Appointment Processed',
+          Detail: JSON.stringify({
+            appointmentId: appointmentData.id,
+            insuredId: appointmentData.insuredId,
+            countryISO: 'PE',
+            status: 'completed',
+            processedAt: new Date().toISOString()
+          }),
+          EventBusName: process.env.EVENTBRIDGE_BUS_NAME
+        }]
+      };
 
-      console.log(`Appointment ${appointmentData.appointmentId} processed successfully for PE`);
-    } catch (error) {
-      console.error('Error processing appointment for PE:', error);
+      await eventBridge.send(new PutEventsCommand(eventParams));
+      console.log(`Event published for Peru appointment: ${appointmentData.id}`);
       
-      // En caso de error, también publicar el evento pero con success: false
-      try {
-        const message = JSON.parse(record.body);
-        const appointmentData = JSON.parse(message.Message);
-        
-        await eventPublisher.publishAppointmentProcessed({
-          appointmentId: appointmentData.appointmentId,
-          insuredId: appointmentData.insuredId,
-          scheduleId: appointmentData.scheduleId,
-          countryISO: CountryISO.PE,
-          success: false,
-          error: error instanceof Error ? error.message : 'Unknown error',
-          timestamp: new Date().toISOString()
-        });
-      } catch (publishError) {
-        console.error('Error publishing failure event:', publishError);
-      }
+    } catch (error) {
+      console.error('Error processing PE appointment:', error);
+      throw error;
     }
   }
 };

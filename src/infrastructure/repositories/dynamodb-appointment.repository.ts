@@ -64,7 +64,7 @@ export class DynamoDBAppointmentRepository implements AppointmentRepository {
   }
 
   async updateStatus(id: string, status: AppointmentStatus): Promise<void> {
-    const updateExpression = 'SET #status = :status, updatedAt = :updatedAt';
+    let updateExpression = 'SET #status = :status, updatedAt = :updatedAt';
     const expressionAttributeNames = { '#status': 'status' };
     const expressionAttributeValues: any = {
       ':status': status,

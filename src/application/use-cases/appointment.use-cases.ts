@@ -1,16 +1,7 @@
+import { Appointment, AppointmentStatus, CountryISO, CreateAppointmentRequest, CreateAppointmentResponse, GetAppointmentsResponse } from '../../domain/entities/appointment.entity';
+import { AppointmentRepository, NotificationService } from '../../domain/repositories/appointment.repository';
 import { v4 as uuidv4 } from 'uuid';
-import { 
-  Appointment, 
-  AppointmentStatus, 
-  CountryISO, 
-  CreateAppointmentRequest,
-  CreateAppointmentResponse,
-  GetAppointmentsResponse
-} from '../domain/entities/appointment.entity';
-import { 
-  AppointmentRepository, 
-  NotificationService 
-} from '../domain/repositories/appointment.repository';
+
 
 export class CreateAppointmentUseCase {
   constructor(

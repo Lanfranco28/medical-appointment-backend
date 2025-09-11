@@ -1,68 +1,46 @@
 import { SQSEvent } from 'aws-lambda';
-import { MySQLScheduleRepository } from '../infrastructure/repositories/mysql-schedule.repository';
-import { EventBridgePublisher } from '../infrastructure/services/aws-services';
-import { CountryISO } from '../domain/entities/appointment.entity';
+import { EventBridgeClient, PutEventsCommand } from '@aws-sdk/client-eventbridge';
 
-const scheduleRepository = new MySQLScheduleRepository();
-const eventPublisher = new EventBridgePublisher();
+const eventBridge = new EventBridgeClient({ region: process.env.AWS_REGION || 'us-east-1' });
 
 export const handler = async (event: SQSEvent): Promise<void> => {
-  console.log('AppointmentCl handler - Event received:', JSON.stringify(event, null, 2));
+  console.log('AppointmentCl handler - Processing Chile appointments:', JSON.stringify(event, null, 2));
 
   for (const record of event.Records) {
     try {
       const message = JSON.parse(record.body);
       const appointmentData = JSON.parse(message.Message);
       
-      console.log('Processing appointment for CL:', appointmentData);
+      console.log('Processing appointment for Chile:', appointmentData);
 
-      // Simular lógica de negocio específica para Chile
-      const processedAppointment = {
-        appointmentId: appointmentData.appointmentId,
-        insuredId: appointmentData.insuredId,
-        scheduleId: appointmentData.scheduleId,
-        centerId: 2, // Valor simulado diferente para Chile
-        specialtyId: 2, // Valor simulado diferente para Chile
-        medicId: 2, // Valor simulado diferente para Chile
-        appointmentDate: new Date(),
-        processedAt: new Date().toISOString(),
-        country: 'CL'
-      };
-
-      // Guardar en MySQL CL
-      await scheduleRepository.saveAppointment(processedAppointment, CountryISO.CL);
+      // Simular procesamiento específico para Chile
+      // Aquí podrías agregar lógica específica como validaciones diferentes, cálculos, etc.
+      await new Promise(resolve => setTimeout(resolve, 1500)); // Chile toma un poco más de tiempo
+      
+      console.log(`Chile appointment processed successfully: ${appointmentData.id}`);
       
       // Publicar evento de completado a EventBridge
-      await eventPublisher.publishAppointmentProcessed({
-        appointmentId: appointmentData.appointmentId,
-        insuredId: appointmentData.insuredId,
-        scheduleId: appointmentData.scheduleId,
-        countryISO: CountryISO.CL,
-        success: true,
-        timestamp: new Date().toISOString()
-      });
+      const eventParams = {
+        Entries: [{
+          Source: 'appointment.service',
+          DetailType: 'Appointment Processed',
+          Detail: JSON.stringify({
+            appointmentId: appointmentData.id,
+            insuredId: appointmentData.insuredId,
+            countryISO: 'CL',
+            status: 'completed',
+            processedAt: new Date().toISOString()
+          }),
+          EventBusName: process.env.EVENTBRIDGE_BUS_NAME
+        }]
+      };
 
-      console.log(`Appointment ${appointmentData.appointmentId} processed successfully for CL`);
+      await eventBridge.send(new PutEventsCommand(eventParams));
+      console.log(`Event published for Chile appointment: ${appointmentData.id}`);
+
     } catch (error) {
-      console.error('Error processing appointment for CL:', error);
-      
-      // En caso de error, también publicar el evento pero con success: false
-      try {
-        const message = JSON.parse(record.body);
-        const appointmentData = JSON.parse(message.Message);
-        
-        await eventPublisher.publishAppointmentProcessed({
-          appointmentId: appointmentData.appointmentId,
-          insuredId: appointmentData.insuredId,
-          scheduleId: appointmentData.scheduleId,
-          countryISO: CountryISO.CL,
-          success: false,
-          error: error instanceof Error ? error.message : 'Unknown error',
-          timestamp: new Date().toISOString()
-        });
-      } catch (publishError) {
-        console.error('Error publishing failure event:', publishError);
-      }
+      console.error('Error processing CL appointment:', error);
+      throw error;
     }
   }
 };
